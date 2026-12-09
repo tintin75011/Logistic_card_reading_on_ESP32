@@ -1,0 +1,51 @@
+# ============================================================
+# .gitignore — Projet ESP-IDF (ESP32)
+# ============================================================
+
+# --- Sorties de build ESP-IDF ---
+build/
+*.elf
+*.bin
+*.map
+*.img
+*.md5
+partition_table/*.bin
+bootloader/*.bin
+
+# --- Configuration SDK (générée, ne pas versionner) ---
+sdkconfig
+sdkconfig.old
+sdkconfig.defaults.*.bak
+
+# --- Component Manager (managed_components téléchargé auto) ---
+managed_components/
+# dependencies.lock : décommente la ligne suivante si tu veux le versionner
+# (recommandé en équipe pour figer les versions des composants)
+dependencies.lock
+
+# --- Fichiers temporaires / logs ---
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+
+# --- VS Code / Extension IDF ---
+.vscode/
+!.vscode/extensions.json
+!.vscode/settings.json
+*.code-workspace
+
+# --- Devcontainer (config perso, garder seulement le Dockerfile si partagé) ---
+.devcontainer/.devcontainer.json.bak
+.devcontainer/*log*
+
+# --- Fichiers spécifiques ESP-IDF ---
+# CSV de partition généré à partir du .csv source
+partitions*.csv
+# coredump
+coredump/
+
+# --- OS / divers ---
+.DS_Store
+Thumbs.db
