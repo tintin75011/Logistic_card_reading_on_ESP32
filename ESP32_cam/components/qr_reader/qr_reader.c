@@ -17,6 +17,7 @@ static const char *TAG = "qr_reader";
 
 static SemaphoreHandle_t s_mutex;
 static qr_result_t       s_last;
+static bool              s_found;       /* un QR a été décodé pendant l'analyse en cours */
 
 static struct quirc      *s_qr;
 static struct quirc_code *s_code;
@@ -33,6 +34,7 @@ static const esp_jpeg_image_scale_t k_scales[] = {
 static void publish(const struct quirc_data *d)
 {
     int64_t now = esp_timer_get_time();
+    s_found = true;
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     size_t len = d->payload_len;
@@ -91,6 +93,7 @@ static int64_t scan_once(void)
     esp_jpeg_image_output_t out = { 0 };
     esp_err_t err = esp_jpeg_decode(&cfg, &out);
     camera_service_return_frame(fb);
+    int64_t ta = esp_timer_get_time();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Décodage JPEG : %s", esp_err_to_name(err));
         return -1;
@@ -111,8 +114,11 @@ static int64_t scan_once(void)
         gray[i] = (uint8_t)((77 * p[0] + 150 * p[1] + 29 * p[2]) >> 8);
     }
 
+    int64_t tb = esp_timer_get_time();
+
     /* 3. Détection + décodage */
     quirc_end(s_qr);
+    int64_t tc = esp_timer_get_time();
     int count = quirc_count(s_qr);
     for (int i = 0; i < count; i++) {
         quirc_extract(s_qr, i, s_code);
@@ -120,7 +126,14 @@ static int64_t scan_once(void)
             publish(s_data);
         }
     }
-    return esp_timer_get_time() - t0;
+    int64_t td = esp_timer_get_time();
+
+    if (count > 0 || (td - t0) > 1000000) {
+        ESP_LOGI(TAG, "capture+jpeg %lld ms | gris %lld ms | quirc_end %lld ms (%d candidat(s)) | decodage %lld ms",
+                 (long long)((ta - t0) / 1000), (long long)((tb - ta) / 1000),
+                 (long long)((tc - tb) / 1000), count, (long long)((td - tc) / 1000));
+    }
+    return td - t0;
 }
 
 static void qr_task(void *arg)
@@ -148,7 +161,19 @@ static void qr_task(void *arg)
             }
             ok = 0; t_sum = 0; last_report = now;
         }
-        vTaskDelay(pdMS_TO_TICKS(QR_READER_PERIOD_MS));
+        /* Limite la part de CPU et de bande passante PSRAM prise au flux vidéo :
+         * on dort au moins DUTY_RATIO fois la durée de l'analyse, et plus
+         * longtemps encore tant qu'un QR déjà lu reste devant la caméra. */
+        int64_t pause_ms = QR_READER_PERIOD_MS;
+        if (dt > 0 && (dt / 1000) * QR_READER_DUTY_RATIO > pause_ms) {
+            pause_ms = (dt / 1000) * QR_READER_DUTY_RATIO;
+        }
+        if (pause_ms > QR_READER_MAX_PAUSE_MS) pause_ms = QR_READER_MAX_PAUSE_MS;
+        if (s_found) {
+            if (pause_ms < QR_READER_COOLDOWN_MS) pause_ms = QR_READER_COOLDOWN_MS;
+            s_found = false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(pause_ms));
     }
 }
 
@@ -164,8 +189,11 @@ esp_err_t qr_reader_start(void)
     }
 
     /* Pile généreuse : le décodage quirc utilise de gros tableaux locaux.
-     * Cœur 1 : le Wi-Fi tourne sur le cœur 0. */
-    BaseType_t ok = xTaskCreatePinnedToCore(qr_task, "qr_reader", 16384, NULL, 3, NULL, 1);
+     * Cœur 1 : le Wi-Fi tourne sur le cœur 0.
+     * Priorité 1 (> IDLE) : la tâche dispose de tout le temps CPU que les tâches
+     * HTTP (priorité 5) lui laissent. quirc_end() pouvant durer plusieurs secondes,
+     * IDLE1 est exclue du watchdog (CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n). */
+    BaseType_t ok = xTaskCreatePinnedToCore(qr_task, "qr_reader", 16384, NULL, 1, NULL, 1);
     return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }
 

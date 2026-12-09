@@ -22,6 +22,22 @@
 #define QR_READER_PERIOD_MS 100
 #endif
 
+/* Pause minimale après une analyse = DUTY_RATIO x sa durée (2 => la lecture QR
+ * occupe au plus ~1/3 du temps). Plus grand = flux vidéo mieux préservé. */
+#ifndef QR_READER_DUTY_RATIO
+#define QR_READER_DUTY_RATIO 2
+#endif
+
+/* Plafond de la pause calculée ci-dessus. */
+#ifndef QR_READER_MAX_PAUSE_MS
+#define QR_READER_MAX_PAUSE_MS 1000
+#endif
+
+/* Pause après un décodage réussi (le QR est encore devant la caméra). */
+#ifndef QR_READER_COOLDOWN_MS
+#define QR_READER_COOLDOWN_MS 500
+#endif
+
 /* Un même texte revu moins de N ms après est considéré comme le même scan. */
 #ifndef QR_READER_REPEAT_MS
 #define QR_READER_REPEAT_MS 3000
