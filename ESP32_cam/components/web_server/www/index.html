@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP32-CAM : lecteur de QR code</title>
+<style>
+  :root {
+    --bg: #f3f5f4; --surface: #ffffff; --ink: #14201b; --muted: #5b6b63;
+    --line: #d5dcd8; --accent: #0f6b4f; --accent-ink: #ffffff; --warn: #a33a1f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1613; --surface: #17211c; --ink: #e8efeb; --muted: #93a49b;
+      --line: #2b3a33; --accent: #4fd1a0; --accent-ink: #08140f; --warn: #ff9a7a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main {
+    display: grid; gap: 20px; padding: 20px;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    max-width: 1200px; margin: 0 auto;
+  }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; padding: 12px; } }
+  h1 { font-size: 1.1rem; margin: 0 0 12px; font-weight: 650; }
+  h2 { font-size: 1rem; margin: 0 0 8px; font-weight: 650; }
+  section { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+  #video { width: 100%; height: auto; display: block; border-radius: 4px; background: #000; aspect-ratio: 4 / 3; }
+  .status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .9rem; margin-top: 10px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex: none; }
+  .dot.on { background: var(--accent); }
+  #current {
+    min-height: 4.5em; margin: 0; padding: 12px; border-radius: 4px;
+    border: 2px solid var(--line); background: var(--bg);
+    font: 1.15rem/1.4 ui-monospace, "SF Mono", Consolas, monospace;
+    white-space: pre-wrap; overflow-wrap: anywhere; user-select: all;
+  }
+  #current.fresh { border-color: var(--accent); }
+  #current.empty { color: var(--muted); font: inherit; border-style: dashed; }
+  #age { color: var(--muted); font-size: .9rem; margin: 6px 0 0; }
+  ol { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; }
+  li { padding: 8px 0; border-top: 1px solid var(--line); }
+  li:first-child { border-top: 0; }
+  li time { display: block; color: var(--muted); font-size: .8rem; }
+  li span { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+  .stack { display: grid; gap: 20px; align-content: start; }
+  button {
+    font: inherit; padding: 6px 12px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+  }
+  button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h1>Caméra</h1>
+    <img id="video" alt="Flux vidéo de la caméra">
+    <div class="status"><span id="cam-dot" class="dot"></span><span id="cam-text">Connexion au flux…</span></div>
+  </section>
+
+  <div class="stack">
+    <section>
+      <h2>Dernier QR code lu</h2>
+      <p id="current" class="empty">Présentez un QR code devant la caméra.</p>
+      <p id="age"></p>
+      <div class="status"><span id="qr-dot" class="dot"></span><span id="qr-text">Lecteur : en attente</span></div>
+    </section>
+
+    <section>
+      <h2>Historique</h2>
+      <ol id="history"></ol>
+      <p><button id="clear" type="button">Vider l'historique</button></p>
+    </section>
+  </div>
+</main>
+
+<script>
+(function () {
+  var video = document.getElementById('video');
+  var camDot = document.getElementById('cam-dot');
+  var camText = document.getElementById('cam-text');
+  var current = document.getElementById('current');
+  var age = document.getElementById('age');
+  var qrDot = document.getElementById('qr-dot');
+  var qrText = document.getElementById('qr-text');
+  var history = document.getElementById('history');
+  var lastCounter = -1;
+  var freshTimer = null;
+
+  /* --- Flux vidéo (serveur dédié, port 81) --- */
+  function connectStream() {
+    camText.textContent = 'Connexion au flux…';
+    camDot.classList.remove('on');
+    video.src = 'http://' + location.hostname + ':81/stream?t=' + Date.now();
+  }
+  video.addEventListener('load', function () {
+    camDot.classList.add('on');
+    camText.textContent = 'Flux en direct';
+  });
+  video.addEventListener('error', function () {
+    camDot.classList.remove('on');
+    camText.textContent = 'Flux interrompu, nouvelle tentative…';
+    setTimeout(connectStream, 2000);
+  });
+  connectStream();
+
+  /* --- QR : tout le texte passe par textContent, jamais innerHTML --- */
+  function addHistory(text) {
+    var li = document.createElement('li');
+    var t = document.createElement('time');
+    t.textContent = new Date().toLocaleTimeString();
+    var s = document.createElement('span');
+    s.textContent = text;
+    li.appendChild(t);
+    li.appendChild(s);
+    history.insertBefore(li, history.firstChild);
+    while (history.children.length > 20) history.removeChild(history.lastChild);
+  }
+
+  function showResult(d) {
+    current.classList.remove('empty');
+    current.textContent = d.text;
+    age.textContent = d.age_ms < 1500
+      ? 'Visible en ce moment'
+      : 'Vu il y a ' + (d.age_ms / 1000).toFixed(0) + ' s';
+    if (d.counter !== lastCounter) {
+      lastCounter = d.counter;
+      addHistory(d.text);
+      current.classList.add('fresh');
+      clearTimeout(freshTimer);
+      freshTimer = setTimeout(function () { current.classList.remove('fresh'); }, 1500);
+    }
+  }
+
+  async function poll() {
+    try {
+      var r = await fetch('/qr', { cache: 'no-store' });
+      var d = await r.json();
+      qrDot.classList.add('on');
+      qrText.textContent = 'Lecteur actif, ' + d.scans + ' images analysées';
+      if (d.has_result) showResult(d);
+    } catch (e) {
+      qrDot.classList.remove('on');
+      qrText.textContent = 'Lecteur injoignable';
+    }
+    setTimeout(poll, 500);
+  }
+  poll();
+
+  document.getElementById('clear').addEventListener('click', function () {
+    history.textContent = '';
+  });
+})();
+</script>
+</body>
+</html>
