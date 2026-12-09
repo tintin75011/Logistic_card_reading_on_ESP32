@@ -7,6 +7,7 @@
 #include "camera_service.h"
 #include "qr_reader.h"
 #include "handlers.h"
+#include "gpio_control.h"
 
 /* Échappe une chaîne pour l'insérer dans un JSON. dst est toujours terminé par NUL. */
 static size_t json_escape(const char *src, char *dst, size_t dst_size)
@@ -90,4 +91,62 @@ esp_err_t qr_handler(httpd_req_t *req)
     if (res == ESP_OK) res = httpd_resp_send_chunk(req, NULL, 0);
     free(esc);
     return res;
+}
+/* Extrait la valeur d'une clé dans une query string "k1=v1&k2=v2". */
+static esp_err_t query_get_value(const char *query, const char *key, char *out, size_t out_len)
+{
+    size_t klen = strlen(key);
+    const char *p = query;
+    while (p && *p) {
+        const char *amp = strchr(p, '&');
+        size_t pair_len = amp ? (size_t)(amp - p) : strlen(p);
+        if (pair_len > klen && strncmp(p, key, klen) == 0 && p[klen] == '=') {
+            size_t vlen = pair_len - klen - 1;
+            if (vlen >= out_len) vlen = out_len - 1;
+            memcpy(out, p + klen + 1, vlen);
+            out[vlen] = '\0';
+            return ESP_OK;
+        }
+        p = amp ? amp + 1 : NULL;
+    }
+    return ESP_ERR_NOT_FOUND;
+}// GET /gpio?pin=1&state=1 -> {"pin":1,"state":true}
+// GET /gpio?pin=1         -> état actuel sans le modifier
+esp_err_t gpio_handler(httpd_req_t *req)
+{
+    char query[64];
+    char val[8];
+    int pin = -1, state = -1;
+
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
+        query_get_value(query, "pin", val, sizeof(val)) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "parametre 'pin' manquant");
+        return ESP_FAIL;
+    }
+    pin = atoi(val);
+    if (!gpio_control_is_supported(pin)) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "pin non autorisee");
+        return ESP_FAIL;
+    }
+    if (query_get_value(query, "state", val, sizeof(val)) == ESP_OK) {
+        state = atoi(val);
+    }
+
+    bool on;
+    if (state == 0 || state == 1) {
+        if (gpio_control_set(pin, state == 1) != ESP_OK) {
+            httpd_resp_send_500(req);
+            return ESP_FAIL;
+        }
+        on = (state == 1);
+    } else {
+        on = gpio_control_get(pin);
+    }
+
+    char body[48];
+    int len = snprintf(body, sizeof(body), "{\"pin\":%d,\"state\":%s}",
+                       pin, on ? "true" : "false");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, body, len);
 }
