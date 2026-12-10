@@ -61,6 +61,8 @@
   .switch-label { font-size: .95rem; }
   .switch { position: relative; display: inline-block; width: 52px; height: 28px; flex: none; }
   .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  .switch input:disabled { cursor: not-allowed; }
+  .switch input:disabled + .track { opacity: .4; }
   .switch .track {
     display: block; width: 52px; height: 28px; border-radius: 999px;
     background: var(--line); transition: background .2s; pointer-events: none;
@@ -73,6 +75,7 @@
   .switch input:checked + .track { background: var(--accent); }
   .switch input:checked + .track .thumb { transform: translateX(24px); }
   .switch input:focus-visible + .track { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .hint { color: var(--muted); font-size: .85rem; margin: 4px 0 10px; }
 </style>
 </head>
 <body>
@@ -95,17 +98,25 @@
       <h2>Sorties GPIO</h2>
       <div class="switch-row">
         <label class="switch">
+          <input type="checkbox" id="gpio-lock">
+          <span class="track"><span class="thumb"></span></span>
+        </label>
+        <span class="switch-label">Verrou de sécurité</span>
+      </div>
+      <p class="hint">Tant que le verrou est désactivé, les pinces sont bloquées.</p>
+      <div class="switch-row">
+        <label class="switch">
           <input type="checkbox" id="gpio-13" data-pin="13">
           <span class="track"><span class="thumb"></span></span>
         </label>
-        <span class="switch-label">GPIO 13</span>
+        <span class="switch-label">Ouverture des pinces</span>
       </div>
       <div class="switch-row">
         <label class="switch">
           <input type="checkbox" id="gpio-14" data-pin="14">
           <span class="track"><span class="thumb"></span></span>
         </label>
-        <span class="switch-label">GPIO 14</span>
+        <span class="switch-label">Fermeture des pinces</span>
       </div>
     </section>
 
@@ -222,6 +233,30 @@
   document.getElementById('clear').addEventListener('click', function () {
     history.textContent = '';
   });
+
+  /* --- Verrou de sécurité : GET /gpio?lock=0|1 --- */
+  var lockEl = document.getElementById('gpio-lock');
+
+  function applyLock(locked) {
+    document.querySelectorAll('input[data-pin]').forEach(function (el) {
+      el.disabled = locked;
+    });
+  }
+
+  function refreshLock() {
+    fetch('/gpio?lock', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { lockEl.checked = !!d.lock; applyLock(!!d.lock); })
+      .catch(function () {});
+  }
+
+  lockEl.addEventListener('change', function () {
+    fetch('/gpio?lock=' + (lockEl.checked ? 1 : 0), { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { lockEl.checked = !!d.lock; applyLock(!!d.lock); })
+      .catch(function () { refreshLock(); });
+  });
+  refreshLock();
 
   /* --- Sorties GPIO : sliders -> GET /gpio?pin=N&state=0|1 --- */
   function refreshGpio(pin) {

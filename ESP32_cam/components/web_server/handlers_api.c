@@ -110,16 +110,37 @@ static esp_err_t query_get_value(const char *query, const char *key, char *out, 
         p = amp ? amp + 1 : NULL;
     }
     return ESP_ERR_NOT_FOUND;
-}// GET /gpio?pin=1&state=1 -> {"pin":1,"state":true}
-// GET /gpio?pin=1         -> état actuel sans le modifier
+}
+// GET /gpio?lock=1|0        -> modifie le verrou, répond {"lock":true|false}
+// GET /gpio?lock             -> état du verrou
+// GET /gpio?pin=1&state=1    -> refusé (403) si le verrou est actif
 esp_err_t gpio_handler(httpd_req_t *req)
 {
     char query[64];
     char val[8];
     int pin = -1, state = -1;
 
-    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
-        query_get_value(query, "pin", val, sizeof(val)) != ESP_OK) {
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "query manquante");
+        return ESP_FAIL;
+    }
+
+    /* --- Verrou de sécurité --- */
+    if (query_get_value(query, "lock", val, sizeof(val)) == ESP_OK) {
+        if (val[0] == '0' || val[0] == '1') {
+            gpio_control_lock_set(val[0] == '1');
+        }
+        bool locked = gpio_control_lock_get();
+        char lbody[24];
+        int llen = snprintf(lbody, sizeof(lbody), "{\"lock\":%s}",
+                            locked ? "true" : "false");
+        httpd_resp_set_type(req, "application/json");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        return httpd_resp_send(req, lbody, llen);
+    }
+
+    /* --- Pins --- */
+    if (query_get_value(query, "pin", val, sizeof(val)) != ESP_OK) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "parametre 'pin' manquant");
         return ESP_FAIL;
     }
@@ -134,6 +155,10 @@ esp_err_t gpio_handler(httpd_req_t *req)
 
     bool on;
     if (state == 0 || state == 1) {
+        if (gpio_control_lock_get()) {
+            httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "verrou de securite actif");
+            return ESP_FAIL;
+        }
         if (gpio_control_set(pin, state == 1) != ESP_OK) {
             httpd_resp_send_500(req);
             return ESP_FAIL;

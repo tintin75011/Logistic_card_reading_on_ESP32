@@ -5,9 +5,21 @@
 #include "esp_log.h"
 
 static const char *TAG = "gpio_control";
-
 static const int kPins[] = { GPIO_CONTROL_PIN_1, GPIO_CONTROL_PIN_2 };
+static bool s_locked = true;   /* fail-safe : verrou actif au démarrage */
+
 #define kPinCount (sizeof(kPins) / sizeof(kPins[0]))
+
+
+void gpio_control_lock_set(bool locked)
+{
+    s_locked = locked;
+}
+
+bool gpio_control_lock_get(void)
+{
+    return s_locked;
+}
 
 bool gpio_control_is_supported(int pin)
 {
