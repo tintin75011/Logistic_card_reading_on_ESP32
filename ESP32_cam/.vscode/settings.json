@@ -31,7 +31,7 @@
   "clangd.arguments": [
     "--background-index",
     "--query-driver=**",
-    "--compile-commands-dir=c:\\Users\\user\\ESP32_cam\\build"
+    "--compile-commands-dir=c:\\Users\\user\\Documents\\ByWall\\palonnierv2\\Logistic_card_reading_on_ESP32\\ESP32_cam\\build"
   ],
   "idf.flashType": "UART"
 }

@@ -27,6 +27,9 @@ static uint8_t *s_rgb;          /* image RGB888 décodée (PSRAM) */
 static size_t   s_rgb_cap;
 static int      s_qr_w, s_qr_h;
 
+static uint8_t *s_jpeg;         /* copie du JPEG (PSRAM) : rend la caméra au plus vite */
+static size_t   s_jpeg_cap;
+
 static const esp_jpeg_image_scale_t k_scales[] = {
     JPEG_IMAGE_SCALE_0, JPEG_IMAGE_SCALE_1_2, JPEG_IMAGE_SCALE_1_4, JPEG_IMAGE_SCALE_1_8,
 };
@@ -66,25 +69,42 @@ static int64_t scan_once(void)
         return -1;
     }
 
+    /* Copie le JPEG puis rend IMMÉDIATEMENT l'image au pool caméra. Sans cela
+     * le lecteur QR garde un des 3 buffers du pool pendant tout son décodage
+     * (plusieurs centaines de ms), ce qui réduit d'autant la réserve du flux. */
+    if (fb->len > s_jpeg_cap) {
+        heap_caps_free(s_jpeg);
+        s_jpeg = heap_caps_malloc(fb->len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        s_jpeg_cap = s_jpeg ? fb->len : 0;
+        if (!s_jpeg) {
+            ESP_LOGE(TAG, "Pas assez de PSRAM pour la copie JPEG (%u octets)", (unsigned)fb->len);
+            camera_service_return_frame(fb);
+            return -1;
+        }
+    }
+    memcpy(s_jpeg, fb->buf, fb->len);
+    size_t jpeg_len = fb->len;
+    int fb_w = fb->width, fb_h = fb->height;
+    camera_service_return_frame(fb);
+
     /* Buffer RGB dimensionné d'après la 1re image reçue */
     int shift = QR_READER_SCALE_SHIFT;
-    size_t need = (size_t)((fb->width  + (1 << shift) - 1) >> shift) *
-                  (size_t)((fb->height + (1 << shift) - 1) >> shift) * 3;
+    size_t need = (size_t)((fb_w + (1 << shift) - 1) >> shift) *
+                  (size_t)((fb_h + (1 << shift) - 1) >> shift) * 3;
     if (need > s_rgb_cap) {
         heap_caps_free(s_rgb);
         s_rgb = heap_caps_malloc(need, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         s_rgb_cap = s_rgb ? need : 0;
         if (!s_rgb) {
             ESP_LOGE(TAG, "Pas assez de PSRAM pour %u octets", (unsigned)need);
-            camera_service_return_frame(fb);
             return -1;
         }
     }
 
-    /* 1. JPEG -> RGB888 (réduit), puis on rend IMMÉDIATEMENT l'image à la caméra */
+    /* 1. JPEG -> RGB888 (réduit), depuis la copie (la caméra est déjà libérée) */
     esp_jpeg_image_cfg_t cfg = {
-        .indata = fb->buf,
-        .indata_size = fb->len,
+        .indata = s_jpeg,
+        .indata_size = jpeg_len,
         .outbuf = s_rgb,
         .outbuf_size = s_rgb_cap,
         .out_format = JPEG_IMAGE_FORMAT_RGB888,
@@ -92,7 +112,6 @@ static int64_t scan_once(void)
     };
     esp_jpeg_image_output_t out = { 0 };
     esp_err_t err = esp_jpeg_decode(&cfg, &out);
-    camera_service_return_frame(fb);
     int64_t ta = esp_timer_get_time();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Décodage JPEG : %s", esp_err_to_name(err));
@@ -191,8 +210,9 @@ esp_err_t qr_reader_start(void)
     /* Pile généreuse : le décodage quirc utilise de gros tableaux locaux.
      * Cœur 1 : le Wi-Fi tourne sur le cœur 0.
      * Priorité 1 (> IDLE) : la tâche dispose de tout le temps CPU que les tâches
-     * HTTP (priorité 5) lui laissent. quirc_end() pouvant durer plusieurs secondes,
-     * IDLE1 est exclue du watchdog (CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n). */
+     * HTTP (priorité 5) lui laissent. Attention : IDLE1 EST surveillée par le
+     * task watchdog (CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y, 5 s) — les
+     * phases de calcul (quirc_end) doivent rester très en dessous. */
     BaseType_t ok = xTaskCreatePinnedToCore(qr_task, "qr_reader", 16384, NULL, 1, NULL, 1);
     return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }

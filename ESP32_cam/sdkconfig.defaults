@@ -1,0 +1,4 @@
+# Performances : le flux vidéo + la lecture QR ont besoin de tout le CPU
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_SPIRAM_SPEED_80M=y
